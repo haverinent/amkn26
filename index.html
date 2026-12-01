@@ -139,6 +139,7 @@ table.tight tr.band.b-soon td{color:var(--warn);background:color-mix(in srgb,var
 .exam.urgent .ed,.exam.urgent .ev{color:var(--accent)}
 .exam.late{border-color:var(--accent);background:var(--accent);color:#fff}
 .exam.late .ev{color:#fff}.exam.late .code{background:#fff;color:var(--accent)}
+.lnk{background:none;border:0;padding:0;font:inherit;color:var(--info);text-decoration:underline;cursor:pointer}
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin:8px 2px 0;font-size:12px;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid var(--line);background:var(--card)}
 .legend i.l-urgent{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--card))}
@@ -188,7 +189,7 @@ const isFinished = (s,t) => normStatus(s,t)==="Palautettu";
 const BASE = location.origin + location.pathname;
 
 const S = { token:null, me:null, view:"etusivu", courses:[], tasks:new Map(), mine:new Map(), members:[],
-  loaded:false, invalid:false, newLink:null, f:{ koriStatus:"aktiiviset", course:"", q:"", showPast:false, list:"minulle" } };
+  loaded:false, invalid:false, newLink:null, f:{ koriStatus:"aktiiviset", koriExams:false, course:"", q:"", showPast:false, list:"minulle" } };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -310,13 +311,23 @@ function renderKori(){
       ${up?`<button class="btn primary" data-act="basketAll">Lisää kaikki tulevat (${up}) koriin</button><br><br>`:""}
       <button class="btn" data-act="go" data-view="kaikki">Selaa tehtäviä</button></div>`;
   }
+  const isEx = x => x.t.type==="Tentti";
+  const shown = S.f.koriExams ? items : items.filter(x=>!isEx(x));
   const counts={aktiiviset:0}; STATUSES.forEach(s=>counts[s]=0);
-  items.forEach(x=>{ counts[x.m.status]++; if(!x.fin) counts.aktiiviset++; });
+  shown.forEach(x=>{ counts[x.m.status]++; if(!x.fin) counts.aktiiviset++; });
+  const sf = x => S.f.koriStatus==="kaikki"||(S.f.koriStatus==="aktiiviset"?!x.fin:x.m.status===S.f.koriStatus);
+  const exInView = items.filter(x=>isEx(x)&&sf(x)).length;
   const fl=[["aktiiviset","Aktiiviset"],...STATUSES.map(s=>[s,s]),["kaikki","Kaikki"]];
-  let h=`<div class="chips">${fl.map(([k,l])=>`<button class="chip ${S.f.koriStatus===k?"on":""}" data-act="koriFilter" data-k="${k}">${l}${k!=="kaikki"?`<b>${counts[k]||0}</b>`:""}</button>`).join("")}</div>`;
-  let list=items.filter(x=> S.f.koriStatus==="kaikki"||(S.f.koriStatus==="aktiiviset"?!x.fin:x.m.status===S.f.koriStatus));
-  list.sort((a,b)=>byDl(a.dl,b.dl)); if(S.f.koriStatus==="Palautettu") list.reverse();
-  h += list.length ? list.map(x=>card(x.t,x.m,"kori")).join("") : `<div class="empty"><p>Ei tehtäviä tässä näkymässä.</p></div>`;
+  let h=`<div class="chips">${fl.map(([k,l])=>`<button class="chip ${S.f.koriStatus===k?"on":""}" data-act="koriFilter" data-k="${k}">${l}${k!=="kaikki"?`<b>${counts[k]||0}</b>`:""}</button>`).join("")}
+    ${items.some(isEx)?`<span style="width:8px;flex:none"></span><button class="chip ${S.f.koriExams?"on":""}" data-act="koriExams" data-v="${S.f.koriExams?0:1}">Myös tentit<b>${exInView}</b></button>`:""}</div>`;
+  if(!S.f.koriExams && exInView) h+=`<div class="muted" style="margin:-4px 2px 10px">${exInView} ${exInView===1?"tentti":"tenttiä"} piilotettu. Valitse <button class="lnk" data-act="koriExams" data-v="1">Myös tentit</button>, niin ne näkyvät.</div>`;
+  const list=shown.filter(sf).sort((a,b)=>byDl(a.dl,b.dl)); if(S.f.koriStatus==="Palautettu") list.reverse();
+  const pal=list.filter(x=>!isEx(x)), ex=list.filter(isEx);
+  if(S.f.koriExams && ex.length && pal.length) h+=`<div class="group" style="margin-top:4px">Palautukset</div>`;
+  if(pal.length) h += pal.map(x=>card(x.t,x.m,"kori")).join("");
+  else h += `<div class="empty"><p>${S.f.koriStatus==="aktiiviset"?"Ei aktiivisia palautuksia.":"Ei palautuksia tässä näkymässä."}</p>
+    ${!S.f.koriExams&&exInView?`<button class="btn" data-act="koriExams" data-v="1">Näytä tentit</button>`:""}</div>`;
+  if(ex.length) h += `<div class="group">Tentit</div>` + ex.map(x=>card(x.t,x.m,"kori")).join("");
   return h;
 }
 function renderHome(){
@@ -516,13 +527,14 @@ document.addEventListener("click", async e=>{
   else if(a==="logout"){ if(!confirmTwice("Kirjaudutaanko ulos?")) return; try{ await rpc("app_logout"); }catch(_){} store("amkn26_token",null); S.token=null; S.loaded=false; S.me=null; render(); }
   else if(a==="resetPw"){ if(!confirmTwice("Vanha salasana lakkaa toimimasta – OK?")) return; const pw=await act("app_reset_password",{p_member:b.dataset.mid}); S.newLink={name:b.dataset.name,username:b.dataset.user,password:pw}; loadAll(); }
   else if(a==="editUser"){ openUsername(b.dataset.mid,b.dataset.user); }
-  else if(a==="jump"){ S.view="kori"; S.f.koriStatus="aktiiviset"; render(); const c=document.getElementById("c-"+id); if(c){ c.scrollIntoView({block:"center"}); c.style.outline="2px solid var(--info)"; setTimeout(()=>c.style.outline="",1500); } }
+  else if(a==="jump"){ S.view="kori"; S.f.koriStatus="aktiiviset"; const jt=S.tasks.get(id); if(jt&&jt.type==="Tentti") S.f.koriExams=true; render(); const c=document.getElementById("c-"+id); if(c){ c.scrollIntoView({block:"center"}); c.style.outline="2px solid var(--info)"; setTimeout(()=>c.style.outline="",1500); } }
   else if(a==="hide"){ const m=S.mine.get(id)||{task_id:id,status:"Annettu",note:"",my_dl:null}; S.mine.set(id,{...m,hidden:true}); render(); try{ await act("app_set_hidden",{p_task:id,p_hidden:true},"Piilotettu – löydät sen Piilotetut-suodattimesta"); }catch(_){ loadAll(); } }
   else if(a==="unhide"){ try{ await act("app_set_hidden",{p_task:id,p_hidden:false},"Palautettu"); }finally{ loadAll(); } }
   else if(a==="notes"){ notesState.set(id, !notesOpen(id,S.mine.get(id))); render(); if(notesOpen(id,S.mine.get(id))){ const t=document.querySelector(`textarea[data-id="${id}"]`); if(t) t.focus(); } }
   else if(a==="listF"){ S.f.list=b.dataset.k; render(); }
   else if(a==="goNew"){ S.view="kaikki"; S.f.list="uudet"; render(); scrollTo(0,0); }
   else if(a==="koriFilter"){ S.f.koriStatus=b.dataset.k; render(); }
+  else if(a==="koriExams"){ S.f.koriExams=b.dataset.v==="1"; render(); }
   else if(a==="past"){ S.f.showPast=b.dataset.v==="1"; render(); }
   else if(a==="status"){ const m=S.mine.get(id); if(m && normStatus(m.status,S.tasks.get(id))!==b.dataset.s) upsertMine(id,{status:b.dataset.s}); }
   else if(a==="basket"){ await upsertMine(id,{status:"Annettu",hidden:false}); toast("Lisätty koriin"); }
